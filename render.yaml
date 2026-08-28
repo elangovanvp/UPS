@@ -1,0 +1,21 @@
+﻿# Render Blueprint - one service, no database, no external state.
+# The same start command runs unchanged on Railway, Fly.io, Azure App Service,
+# AWS App Runner or a plain VM. Nothing here is host-specific.
+#
+# The trained model artefact is committed to the repository, so a deploy can
+# never fail on the training step. Rebuild it any time with:
+#     python -m sentinel.ml.training.pipeline
+services:
+  - type: web
+    name: ups-sentinel
+    runtime: python
+    plan: free
+    buildCommand: "pip install -e ."
+    startCommand: "uvicorn sentinel.api:app --host 0.0.0.0 --port $PORT"
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      - key: SENTINEL_REFRESH
+        value: "45"
