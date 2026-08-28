@@ -149,106 +149,7 @@ engine · unsupported ROI promises.
 
 ---
 
-## 6. Architecture
-
-```
- LIVE FEEDS (all key-free, verified reachable from India)
- â”œâ”€â”€ Open-Meteo ......... weather + waterlogging, 7 Chennai points
- â”œâ”€â”€ OSRM ............... live corridor speed vs free-flow
- â”œâ”€â”€ OpenSky ............ Chennai TMA aircraft, holding detection
- â”œâ”€â”€ GDELT 2.1 .......... news / port / geopolitical (slow lane, isolated)
- â”œâ”€â”€ USGS ............... seismic
- â””â”€â”€ CMRL/GCC register .. PLANNED works â€” forecastable, not reactive
-                â”‚
-                â–¼
-    CANONICAL HAZARD SCHEMA  â”€â”€ freshness + source tier attached
-                â”‚
-                â–¼
-    â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”“
-    â”ƒ EXPOSURE GATE   space Ã— time Ã— mode Ã— flight       â”ƒ
-    â”ƒ a hazard reaches a shipment ONLY via its REMAINING â”ƒ
-    â”ƒ journey â€” this is the correctness core             â”ƒ
-    â”—â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”›
-                â”‚
-                â–¼
-    SLACK ENGINE â”€â”€ P50/P90 distribution, binding cut-off
-                â”‚
-                â–¼
-    CALIBRATED GBM â”€â”€ 41 point-in-time features â†’ P(breach)
-                â”‚
-                â–¼
-    â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-    â”‚ 1â€“10 band â”‚ reasons +  â”‚ RECOVERY    â”‚ EV-ranked    â”‚
-    â”‚ contract  â”‚ evidence   â”‚ WINDOWS â˜…   â”‚ actions (â‚¹)  â”‚
-    â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                â”‚
-                â–¼
-    PRIORITY = avoidable loss Ã— urgency  â†’  attention budget (12)
-                â”‚
-                â–¼
-    INCIDENT COHORTS  +  CUSTOMER PROMISE  +  JSON API
-```
-
-**Stack:** Python 3.12 · FastAPI · NumPy · vanilla JS. No Node, no bundler, **no
-database**, no message broker, no API keys, **no native ML binaries**.
-
-The model is a from-scratch NumPy gradient-boosted tree ensemble with isotonic
-calibration. That is not a shortcut â€” it is a deployment decision: scikit-learn
-and XGBoost ship compiled extensions that fail on locked-down corporate hosts
-(they are blocked on this very build machine). SENTINEL runs anywhere Python runs.
-
----
-
-## 6a. Why there is no database
-
-**Because there is nothing here worth storing.**
-
-Every value SENTINEL produces describes *this exact moment*: where a parcel is now,
-what the rain is doing now, how many minutes remain now. Sixty seconds later every
-one of those numbers is different. A persisted risk score is not an asset â€” it is a
-**stale answer waiting to mislead someone**, and the research dossier is explicit
-that stale data presenting as certainty is a primary failure mode.
-
-So the system is built as a **stateless read-compute-serve loop**:
-
-```
-read live sources  â†’  compute in ~45 ms  â†’  serve  â†’  discard  â†’  repeat in 45 s
-```
-
-The four concrete consequences:
-
-| Without a database | Why it matters here |
-|---|---|
-| **One process to deploy** | `uvicorn app.main:app` and it runs. No migrations, no connection strings, no ORM, no schema drift. |
-| **Nothing to leak** | No customer data is ever written to disk. No credentials to rotate. The entire attack surface is outbound HTTPS GETs to public endpoints. |
-| **Nothing extra to break** | A hackathon demo dies on the dependency you forgot to start. There is no second thing to start. |
-| **Correct by construction** | The console physically *cannot* show a cached number, because no cache exists. What you see was computed from live inputs seconds ago. |
-
-**What about history?** Two answers:
-
-1. **Short-term memory already exists** in process â€” each shipment carries a rolling
-   risk history so the system can say *"this jumped from 3 to 8 in ten minutes."*
-   That window is minutes long, so memory is the right home for it.
-2. **Long-term history belongs to UPS, not to us.** Scan events, route plans and
-   delivery outcomes already live in UPS systems of record. Duplicating them into a
-   prototype database would create a second, worse copy of data UPS already owns.
-   In production the shipment feed is an adapter over those systems â€” the engines
-   never change.
-
-**When a database *would* be correct:** logging recommended-vs-taken actions to
-build the intervention-outcome training set (see the shadow-mode rollout in
-[BUSINESS_CASE.md](/e:/UPS_SOLUTION/docs/BUSINESS_CASE.md)). That is an append-only
-audit log written once per operator decision â€” a genuinely different workload from
-the live scoring path, and deliberately out of scope for a 2-hour prototype.
-
-The same reasoning explains the other absences: **no Redis** (nothing to cache that
-isn't cheaper to recompute), **no Kafka** (six HTTP feeds on a 45-second cycle is
-not a streaming problem), **no vector store**, **no LLM** (a language model cannot
-produce a calibrated probability, and this number authorises spending money).
-
----
-
-## 7. Model evidence
+## 6. Model evidence
 
 Time-based split (train on earlier days, test on later days â€” never a random
 shuffle, which would let the same cyclone appear in both folds).
@@ -284,7 +185,7 @@ analytic baseline rather than trivially reproducing it.
 
 ---
 
-## 8. Run it
+## 7. Run it
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\run.ps1     # Windows
@@ -320,7 +221,7 @@ see [the brand note](/e:/UPS_SOLUTION/web/static/brand/README.md).
 
 ---
 
-## 9. Demo path (4 minutes)
+## 8. Demo path (4 minutes)
 
 1. **Live, no keys.** Signal health panel â€” every feed LIVE with real latencies.
 2. **Select the top shipment.** Recovery dial ticking down; â‚¹/min of hesitation.
@@ -341,7 +242,7 @@ Deck prompt: [docs/PPT_PROMPT.md](/e:/UPS_SOLUTION/docs/PPT_PROMPT.md)
 
 ---
 
-## 10. Honesty statement
+## 9. Honesty statement
 
 * **Live external data is genuinely live.** Six public feeds, no API keys.
 * **The shipment network is simulated.** UPS internal journey data is not public.
